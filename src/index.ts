@@ -20,6 +20,7 @@ interface GitHubIssue {
 	title: string;
 	html_url: string;
 	number: number;
+	assignees: GitHubUser[];
 }
 
 interface GitHubRepo {
@@ -27,11 +28,10 @@ interface GitHubRepo {
 }
 
 interface GitHubPayload {
-	action: string;
+	action: 'assigned' | 'unassigned' | string;
 	issue?: GitHubIssue;
 	assignee?: GitHubUser;
 	repository?: GitHubRepo;
-	sender?: GitHubUser;
 }
 
 const GITHUB_TO_DISCORD_MAP: { [githubUsername: string]: string } = {
@@ -41,6 +41,7 @@ const GITHUB_TO_DISCORD_MAP: { [githubUsername: string]: string } = {
 	reeggerjohnson: '1415111108489904219',
 	'shauryab0600-collab': '1298839089415720981',
 	trufflesyt: '1415100251219689612',
+	Blobby2077: '1037524319259074690',
 };
 
 export default {
@@ -51,55 +52,34 @@ export default {
 
 		try {
 			const payload = (await request.json()) as GitHubPayload;
+			const { action, issue, assignee, repository } = payload;
 
-			if (payload.action === 'assigned' && payload.issue && payload.assignee && payload.repository && payload.sender) {
-				const { issue, assignee, repository, sender } = payload;
+			// 4. --- FILTER ---
+			if ((action === 'assigned' || action === 'unassigned') && issue && assignee && repository) {
+				// --- 5. GET USER & ACTION DETAILS ---
+				const id = GITHUB_TO_DISCORD_MAP[assignee.login];
+				const mention = id ? `<@${id}>` : `**${assignee.login}**`;
 
-				// 4. LOOKUP: Find the Discord ID using the GitHub login
-				const discordUserId = GITHUB_TO_DISCORD_MAP[assignee.login];
+				const content = `Hey ${mention}, you are **${action}** to **${issue.title}** (#${issue.number})`;
 
-				// 5. CREATE MENTION: Create the <@USER_ID> string for the ping.
-				// If not found, we'll just use their GitHub name in the embed.
-				const mentionString = discordUserId ? `<@${discordUserId}>` : `**${assignee.login}** (ID not mapped)`;
-				const pingContent = discordUserId ? `Hey ${mentionString}, you've been assigned an issue!` : null;
-
-				// 6. Build the rich Discord embed message
-				const discordMessage = {
-					// This `content` field is what sends the actual ping/notification
-					content: pingContent,
-					embeds: [
-						{
-							title: `[${repository.name}] Issue Assigned: ${issue.title}`,
-							url: issue.html_url,
-							color: 15258703, // Purple
-							// We can use the mention string right in the description
-							description: `**Assigned to:** ${mentionString}`,
-							footer: {
-								text: `Issue #${issue.number}`,
-								icon_url: assignee.avatar_url,
-							},
-							timestamp: new Date().toISOString(),
-						},
-					],
-					// This tells Discord "it's OK to ping this user"
-					allowed_mentions: {
-						users: discordUserId ? [discordUserId] : [], // Only allow pinging the assignee
-					},
-				};
-
-				// 7. Send the new, custom message to Discord
+				// --- 7. Send to Discord ---
 				await fetch(env.DISCORD_WEBHOOK_URL, {
 					method: 'POST',
 					headers: {
 						'Content-Type': 'application/json',
 					},
-					body: JSON.stringify(discordMessage),
+					body: JSON.stringify({
+						content,
+						allowed_mentions: {
+							users: id ? [id] : [], // Only allow pinging this user
+						},
+					}),
 				});
 
 				return new Response('OK', { status: 200 });
 			}
 
-			return new Response("Ignored (not an 'assigned' event).", { status: 200 });
+			return new Response("Ignored (not 'assigned' or 'unassigned').", { status: 200 });
 		} catch (e: unknown) {
 			const error = e as Error;
 			console.error('Error processing webhook:', error.message);
